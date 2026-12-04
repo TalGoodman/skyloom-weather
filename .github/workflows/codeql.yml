@@ -86,10 +86,11 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           fi
 
-      - name: Set up Gradle 9.3.1
+      - name: Set up Gradle
+        # Builds use the committed Gradle wrapper (./gradlew); setup-gradle also validates the
+        # wrapper jar's checksum before any build runs.
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: "9.3.1"
           cache-provider: basic
           # CodeQL extracts code by watching the Kotlin/Java compilers run. A restored Gradle
           # cache could make the compile tasks FROM-CACHE and leave nothing to analyze.
@@ -118,7 +119,7 @@ jobs:
           queries: security-extended
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --no-build-cache --no-configuration-cache
+        run: ./gradlew :app:assembleDebug --no-daemon --no-build-cache --no-configuration-cache
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

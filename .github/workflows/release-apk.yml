@@ -3,15 +3,23 @@ name: Build & Publish Android APK
 # Builds a release APK signed with the permanent upload key and publishes it,
 # together with a SHA-256 checksum, as a GitHub Release.
 #
-# Required repository secrets (Settings > Secrets and variables > Actions):
+# Required repository secrets (Settings > Secrets and variables > Actions); see README,
+# "Releasing (maintainers)" > "One-time signing setup":
 #   KEYSTORE_BASE64  base64 of the upload keystore (my-upload-key.jks, key alias "upload")
 #   STORE_PASSWORD   keystore password
-#   KEY_PASSWORD     password of the "upload" key (same as STORE_PASSWORD for PKCS12 keystores)
-# Optional repository variable:
-#   RELEASE_CERT_SHA256  expected SHA-256 of the signing certificate; when set, the
-#                        workflow refuses to publish an APK signed by any other key.
+#   KEY_PASSWORD     password of the "upload" key. keytool creates PKCS12 keystores by default,
+#                    and a PKCS12 keystore has ONE password for the store and its keys, so set
+#                    KEY_PASSWORD to the same value as STORE_PASSWORD. The build job checks that
+#                    both passwords actually open the keystore and the "upload" key.
+# Optional (recommended) repository variable:
+#   RELEASE_CERT_SHA256  expected SHA-256 of the signing certificate. The certificate is pinned
+#                        when RELEASE_CERT_SHA256 is set: the workflow then refuses to publish an
+#                        APK signed by any other key. When unset, it only warns.
 #
 # The release tag must be "v" + versionName from app/build.gradle.kts (e.g. v1.1.0).
+# A pushed "v*" tag publishes that tag's commit. A manual run (workflow_dispatch) builds the
+# selected branch and is the only way the workflow creates a missing tag. Pushes that delete
+# a tag are ignored.
 
 on:
   workflow_dispatch:
@@ -32,13 +40,19 @@ on:
 
 permissions: {} # every job declares the minimum it needs
 
+# One release at a time, whatever the tag: a running release is never cancelled, and a newer
+# run waits for it to finish. (GitHub keeps only one waiting run per group: if yet another run
+# starts meanwhile, the older waiting one is cancelled and has to be re-run.)
 concurrency:
-  group: release-apk-${{ inputs.tag_name || github.ref_name }}
+  group: release-apk
   cancel-in-progress: false
 
 jobs:
   build:
     name: Build signed release APK
+    # A push that deletes a "v*" tag also triggers this workflow; there is nothing to release.
+    # (publish needs build, so it is skipped as well.)
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Repository secrets work here as-is. Optionally move the signing secrets into this
@@ -98,7 +112,7 @@ jobs:
           [ "$HAS_STORE_PASSWORD" = "true" ] || missing="${missing} STORE_PASSWORD"
           [ "$HAS_KEY_PASSWORD" = "true" ] || missing="${missing} KEY_PASSWORD"
           if [ -n "$missing" ]; then
-            echo "::error::Missing repository secret(s):${missing}. Add them under Settings > Secrets and variables > Actions (see README, 'Release signing')."
+            echo "::error::Missing repository secret(s):${missing}. Add them under Settings > Secrets and variables > Actions (see README, 'Releasing (maintainers)' > 'One-time signing setup')."
             exit 1
           fi
           echo "All signing secrets are set."
@@ -133,10 +147,63 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           fi
 
-      - name: Set up Gradle 9.3.1
+      - name: Check keystore and key passwords
+        # keytool cannot do this check: it ignores -keypass for PKCS12 keystores. This tiny Java
+        # program opens the keystore with STORE_PASSWORD and recovers the "upload" key with
+        # KEY_PASSWORD, so a wrong KEY_PASSWORD fails here with a clear message instead of deep
+        # inside the Gradle build. The passwords are read from the environment and never printed.
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: | # pragma: allowlist secret -- Java variable names, not secret values
+          check="${RUNNER_TEMP}/CheckUploadKey.java"
+          cat > "$check" <<'JAVA'
+          import java.io.File;
+          import java.security.KeyStore;
+          import java.security.UnrecoverableKeyException;
+
+          public class CheckUploadKey {
+              public static void main(String[] args) {
+                  char[] storePassword = System.getenv("STORE_PASSWORD").toCharArray();
+                  char[] keyPassword = System.getenv("KEY_PASSWORD").toCharArray();
+                  KeyStore keyStore;
+                  try {
+                      keyStore = KeyStore.getInstance(new File(System.getenv("KEYSTORE_PATH")), storePassword);
+                  } catch (Exception e) {
+                      fail("The decoded keystore is not a JKS/PKCS12 keystore or cannot be opened with STORE_PASSWORD ("
+                          + e.getClass().getSimpleName() + ").");
+                      return;
+                  }
+                  try {
+                      if (!keyStore.isKeyEntry("upload")) {
+                          fail("The keystore has no private key with alias 'upload'.");
+                      }
+                      if (keyStore.getKey("upload", keyPassword) == null) {
+                          fail("The 'upload' key could not be read.");
+                      }
+                  } catch (UnrecoverableKeyException e) {
+                      fail("KEY_PASSWORD cannot unlock the 'upload' key. For a PKCS12 keystore"
+                          + " (keytool's default), KEY_PASSWORD must equal STORE_PASSWORD.");
+                  } catch (Exception e) {
+                      fail("The 'upload' key could not be read (" + e.getClass().getSimpleName() + ").");
+                  }
+                  System.out.println("Keystore type " + keyStore.getType()
+                      + ": STORE_PASSWORD and KEY_PASSWORD unlock the 'upload' key.");
+              }
+
+              private static void fail(String message) {
+                  System.out.println("::error::" + message);
+                  System.exit(1);
+              }
+          }
+          JAVA
+          java "$check"
+
+      - name: Set up Gradle
+        # Builds use the committed Gradle wrapper (./gradlew); setup-gradle also validates the
+        # wrapper jar's checksum before any build runs.
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: "9.3.1"
           cache-provider: basic
           # Release builds never read or write the Actions cache (cache-poisoning protection).
           cache-disabled: true
@@ -145,12 +212,7 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASSWORD -alias upload >/dev/null 2>&1; then
-            echo "::error::The decoded keystore cannot be opened with STORE_PASSWORD, or it has no key with alias 'upload'."
-            exit 1
-          fi
-          gradle :app:assembleRelease --no-daemon
+        run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Delete decoded keystore
         if: always()
@@ -314,6 +376,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           apk="dist/Skyloom-${TAG}.apk"
           sum="dist/Skyloom-${TAG}.apk.sha256"
@@ -333,14 +396,19 @@ jobs:
               echo "::error::Tag ${TAG} already exists and points to ${obj_type} ${obj_sha}, but this run built ${GITHUB_SHA}. Delete the tag or run the workflow on the tagged commit."
               exit 1
             fi
+          elif [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            # A tag push whose tag is gone (deleted while this run was in progress). Only a manual
+            # run may create a tag; never recreate a deleted tag from a push event.
+            echo "::error::Tag ${TAG} does not exist on GitHub any more, so this ${EVENT_NAME} run will not publish it. Only a manual (workflow_dispatch) run creates a missing tag."
+            exit 1
           fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release ${TAG} exists; replacing its assets."
             gh release upload "$TAG" "$apk" "$sum" --clobber
           else
-            # --target only matters when the tag does not exist yet (workflow_dispatch):
-            # gh then creates the tag on the commit that was built.
+            # --target only matters when the tag does not exist yet, which is only allowed for
+            # workflow_dispatch (checked above): gh then creates the tag on the commit that was built.
             gh release create "$TAG" "$apk" "$sum" \
               --title "Skyloom ${TAG}" \
               --notes-file "$NOTES_FILE" \

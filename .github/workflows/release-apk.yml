@@ -234,7 +234,12 @@ jobs:
             echo "::error::Android SDK build-tools not found (ANDROID_HOME/ANDROID_SDK_ROOT unset or incomplete)."
             exit 1
           fi
-          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
+          # Highest *stable* build-tools (skip -rc previews).
+          build_tools="$(find -L "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [ -z "$build_tools" ]; then
+            echo "::error::No stable Android SDK build-tools found in ${sdk}/build-tools."
+            exit 1
+          fi
           apksigner="$sdk/build-tools/$build_tools/apksigner"
           aapt2="$sdk/build-tools/$build_tools/aapt2"
           echo "Using build-tools ${build_tools}"
@@ -244,16 +249,25 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$certs"
-          if ! grep -Eq '^Verified using v(2|3|3\.1|4) scheme .*: true$' <<<"$certs"; then
+          if ! grep -Eq '^Verified using v[2-9](\.[0-9]+)? scheme .*: true$' <<<"$certs"; then
             echo "::error::APK is not signed with APK Signature Scheme v2 or later."
             exit 1
           fi
-          signer_count="$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest: ' <<<"$certs" || true)"
+          # apksigner's per-signer line format differs between build-tools versions
+          # ("Signer #1 certificate SHA-256 digest: ..." up to 36.x, "V2 Signer: certificate
+          # SHA-256 digest: ..." from 37), so read the "Number of signers" line and require that
+          # every certificate digest it prints is the same single certificate.
+          signer_count="$(sed -n 's/^Number of signers: \([0-9][0-9]*\)$/\1/p' <<<"$certs")"
           if [ "$signer_count" != "1" ]; then
-            echo "::error::Expected exactly one signer, found ${signer_count}."
+            echo "::error::Expected exactly one signer, found ${signer_count:-none}."
             exit 1
           fi
-          cert_sha256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]*\)$/\1/p' <<<"$certs" | tr 'A-F' 'a-f')"
+          cert_digests="$(grep -oE 'certificate SHA-256 digest: [0-9a-fA-F]{64}$' <<<"$certs" | awk '{print $NF}' | tr 'A-F' 'a-f' | sort -u || true)"
+          if [ "$(grep -c . <<<"$cert_digests" || true)" != "1" ]; then
+            echo "::error::Expected exactly one signing certificate in apksigner output, found: ${cert_digests:-none}."
+            exit 1
+          fi
+          cert_sha256="$cert_digests"
           if ! [[ "$cert_sha256" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error::Could not read the signer certificate SHA-256 from apksigner output."
             exit 1

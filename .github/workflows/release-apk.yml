@@ -1,35 +1,142 @@
 name: Build & Publish Android APK
 
+# Builds a release APK signed with the permanent upload key and publishes it,
+# together with a SHA-256 checksum, as a GitHub Release.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions); see README,
+# "Releasing (maintainers)" > "One-time signing setup":
+#   KEYSTORE_BASE64  base64 of the upload keystore (my-upload-key.jks, key alias "upload")
+#   STORE_PASSWORD   keystore password
+#   KEY_PASSWORD     password of the "upload" key. keytool creates PKCS12 keystores by default,
+#                    and a PKCS12 keystore has ONE password for the store and its keys, so set
+#                    KEY_PASSWORD to the same value as STORE_PASSWORD. The build job checks that
+#                    both passwords actually open the keystore and the "upload" key.
+# Optional (recommended) repository variable:
+#   RELEASE_CERT_SHA256  expected SHA-256 of the signing certificate. The certificate is pinned
+#                        when RELEASE_CERT_SHA256 is set: the workflow then refuses to publish an
+#                        APK signed by any other key. When unset, it only warns.
+#
+# The release tag must be "v" + versionName from app/build.gradle.kts (e.g. v1.1.0).
+# A pushed "v*" tag publishes that tag's commit. A manual run (workflow_dispatch) builds the
+# selected branch and is the only way the workflow creates a missing tag. Pushes that delete
+# a tag are ignored.
+
 on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release version tag (e.g., v1.0.0)"
-        required: true
-        default: "v1.0.0"
+        description: "Release tag, e.g. v1.1.0. Must equal \"v\" + versionName in app/build.gradle.kts. Leave empty to derive it from versionName."
+        required: false
+        default: ""
         type: string
       release_notes:
-        description: "Optional release notes"
+        description: "Optional extra release notes, shown above the standard notes"
         required: false
-        default: "Skyloom Android Weather APK built via GitHub Actions."
+        default: ""
         type: string
   push:
     tags:
       - "v*"
 
-permissions:
-  contents: write
+permissions: {} # every job declares the minimum it needs
+
+# One release at a time, whatever the tag: a running release is never cancelled, and a newer
+# run waits for it to finish. (GitHub keeps only one waiting run per group: if yet another run
+# starts meanwhile, the older waiting one is cancelled and has to be re-run.)
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
 
 jobs:
-  build-and-release:
+  build:
+    name: Build signed release APK
+    # A push that deletes a "v*" tag also triggers this workflow; there is nothing to release.
+    # (publish needs build, so it is skipped as well.)
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Repository secrets work here as-is. Optionally move the signing secrets into this
+    # environment and add deployment protection rules (Settings > Environments > release).
+    environment: release
+    permissions:
+      contents: read # checkout only; this job holds the signing secrets but cannot write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      artifact: ${{ steps.package.outputs.artifact }}
+      cert_sha256: ${{ steps.verify.outputs.cert_sha256 }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate release tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          version_name="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' app/build.gradle.kts)"
+          if [ -z "$version_name" ] || [ "$(printf '%s\n' "$version_name" | wc -l)" -ne 1 ]; then
+            echo "::error::Could not find exactly one versionName in app/build.gradle.kts."
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="${INPUT_TAG:-v${version_name}}"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            # Show a sanitized, truncated copy: never echo raw user input to the log.
+            shown="${tag//[^A-Za-z0-9._-]/?}"
+            echo "::error::Release tag '${shown:0:40}' is not of the form vMAJOR.MINOR.PATCH (e.g. v1.1.0)."
+            exit 1
+          fi
+          if [ "$tag" != "v${version_name}" ]; then
+            echo "::error::Release tag '${tag}' does not match versionName '${version_name}' in app/build.gradle.kts (expected tag 'v${version_name}'). Bump versionName/versionCode or use the matching tag."
+            exit 1
+          fi
+          echo "Release tag: ${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Check signing secrets are configured
+        env:
+          # Only booleans reach this step, never the secret values.
+          HAS_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD != '' }}
+        run: |
+          missing=""
+          [ "$HAS_KEYSTORE_BASE64" = "true" ] || missing="${missing} KEYSTORE_BASE64"
+          [ "$HAS_STORE_PASSWORD" = "true" ] || missing="${missing} STORE_PASSWORD"
+          [ "$HAS_KEY_PASSWORD" = "true" ] || missing="${missing} KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secret(s):${missing}. Add them under Settings > Secrets and variables > Actions (see README, 'Releasing (maintainers)' > 'One-time signing setup')."
+            exit 1
+          fi
+          echo "All signing secrets are set."
+
+      - name: Decode upload keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          keystore="${RUNNER_TEMP}/upload.jks"
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore" 2>/dev/null; then
+            rm -f "$keystore"
+            echo "::error::KEYSTORE_BASE64 is not valid base64. Create it with: base64 -w 0 my-upload-key.jks"
+            exit 1
+          fi
+          if [ ! -s "$keystore" ]; then
+            rm -f "$keystore"
+            echo "::error::KEYSTORE_BASE64 decoded to an empty file."
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=${keystore}" >> "$GITHUB_ENV"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -40,60 +147,270 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           fi
 
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
-
-      - name: Ensure debug keystore exists
-        run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
-
-      - name: Prepare versioned APK
-        id: prep
+      - name: Check keystore and key passwords
+        # keytool cannot do this check: it ignores -keypass for PKCS12 keystores. This tiny Java
+        # program opens the keystore with STORE_PASSWORD and recovers the "upload" key with
+        # KEY_PASSWORD, so a wrong KEY_PASSWORD fails here with a clear message instead of deep
+        # inside the Gradle build. The passwords are read from the environment and never printed.
         env:
-          INPUT_TAG: ${{ inputs.tag_name }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: | # pragma: allowlist secret -- Java variable names, not secret values
+          check="${RUNNER_TEMP}/CheckUploadKey.java"
+          cat > "$check" <<'JAVA'
+          import java.io.File;
+          import java.security.KeyStore;
+          import java.security.UnrecoverableKeyException;
+
+          public class CheckUploadKey {
+              public static void main(String[] args) {
+                  char[] storePassword = System.getenv("STORE_PASSWORD").toCharArray();
+                  char[] keyPassword = System.getenv("KEY_PASSWORD").toCharArray();
+                  KeyStore keyStore;
+                  try {
+                      keyStore = KeyStore.getInstance(new File(System.getenv("KEYSTORE_PATH")), storePassword);
+                  } catch (Exception e) {
+                      fail("The decoded keystore is not a JKS/PKCS12 keystore or cannot be opened with STORE_PASSWORD ("
+                          + e.getClass().getSimpleName() + ").");
+                      return;
+                  }
+                  try {
+                      if (!keyStore.isKeyEntry("upload")) {
+                          fail("The keystore has no private key with alias 'upload'.");
+                      }
+                      if (keyStore.getKey("upload", keyPassword) == null) {
+                          fail("The 'upload' key could not be read.");
+                      }
+                  } catch (UnrecoverableKeyException e) {
+                      fail("KEY_PASSWORD cannot unlock the 'upload' key. For a PKCS12 keystore"
+                          + " (keytool's default), KEY_PASSWORD must equal STORE_PASSWORD.");
+                  } catch (Exception e) {
+                      fail("The 'upload' key could not be read (" + e.getClass().getSimpleName() + ").");
+                  }
+                  System.out.println("Keystore type " + keyStore.getType()
+                      + ": STORE_PASSWORD and KEY_PASSWORD unlock the 'upload' key.");
+              }
+
+              private static void fail(String message) {
+                  System.out.println("::error::" + message);
+                  System.exit(1);
+              }
+          }
+          JAVA
+          java "$check"
+
+      - name: Set up Gradle
+        # Builds use the committed Gradle wrapper (./gradlew); setup-gradle also validates the
+        # wrapper jar's checksum before any build runs.
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          # Release builds never read or write the Actions cache (cache-poisoning protection).
+          cache-disabled: true
+
+      - name: Build release APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Delete decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/upload.jks"
+
+      - name: Verify APK signature and build type
+        id: verify
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          EXPECTED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG}"
-          else
-            TAG="${GITHUB_REF_NAME}"
+          apk="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error::Release APK not found at ${apk}."
+            exit 1
           fi
-          APK_NAME="Skyloom-${TAG}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk" ] || [ ! -d "$sdk/build-tools" ]; then
+            echo "::error::Android SDK build-tools not found (ANDROID_HOME/ANDROID_SDK_ROOT unset or incomplete)."
+            exit 1
+          fi
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
+          apksigner="$sdk/build-tools/$build_tools/apksigner"
+          aapt2="$sdk/build-tools/$build_tools/aapt2"
+          echo "Using build-tools ${build_tools}"
+
+          if ! certs="$("$apksigner" verify --verbose --print-certs "$apk")"; then
+            echo "::error::apksigner could not verify ${apk}."
+            exit 1
+          fi
+          printf '%s\n' "$certs"
+          if ! grep -Eq '^Verified using v(2|3|3\.1|4) scheme .*: true$' <<<"$certs"; then
+            echo "::error::APK is not signed with APK Signature Scheme v2 or later."
+            exit 1
+          fi
+          signer_count="$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest: ' <<<"$certs" || true)"
+          if [ "$signer_count" != "1" ]; then
+            echo "::error::Expected exactly one signer, found ${signer_count}."
+            exit 1
+          fi
+          cert_sha256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]*\)$/\1/p' <<<"$certs" | tr 'A-F' 'a-f')"
+          if ! [[ "$cert_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not read the signer certificate SHA-256 from apksigner output."
+            exit 1
+          fi
+          if grep -q 'CN=Android Debug' <<<"$certs"; then
+            echo "::error::APK is signed with an Android debug certificate."
+            exit 1
+          fi
+
+          expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr 'A-F' 'a-f')"
+          if [ -n "$expected" ]; then
+            if [ "$cert_sha256" != "$expected" ]; then
+              echo "::error::Signer certificate SHA-256 ${cert_sha256} does not match repository variable RELEASE_CERT_SHA256 (${expected})."
+              exit 1
+            fi
+            echo "Signer certificate matches RELEASE_CERT_SHA256."
+          else
+            echo "::warning::Repository variable RELEASE_CERT_SHA256 is not set, so the signing certificate is not pinned. Set it to ${cert_sha256} (Settings > Secrets and variables > Actions > Variables) to make releases fail if signed with any other key."
+          fi
+
+          badging="$("$aapt2" dump badging "$apk")"
+          if grep -q 'application-debuggable' <<<"$badging"; then
+            echo "::error::APK is debuggable; refusing to publish."
+            exit 1
+          fi
+          apk_version_name="$(sed -n "s/^package: .* versionName='\([^']*\)'.*$/\1/p" <<<"$badging")"
+          if [ "v${apk_version_name}" != "$TAG" ]; then
+            echo "::error::APK versionName '${apk_version_name}' does not match tag '${TAG}'."
+            exit 1
+          fi
+          grep '^package: ' <<<"$badging"
+          echo "cert_sha256=${cert_sha256}" >> "$GITHUB_OUTPUT"
+
+      - name: Package APK and checksum
+        id: package
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+        run: |
+          apk_name="Skyloom-${TAG}.apk"
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/${apk_name}"
+          (cd dist && sha256sum "$apk_name" > "${apk_name}.sha256" && sha256sum -c "${apk_name}.sha256")
+          {
+            echo "### Skyloom ${TAG}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| APK SHA-256 | \`$(cut -d ' ' -f 1 "dist/${apk_name}.sha256")\` |"
+            echo "| Signing certificate SHA-256 | \`${CERT_SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "artifact=skyloom-release-${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK as workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.prep.outputs.apk_name }}
-          path: ${{ steps.prep.outputs.apk_name }}
+          name: ${{ steps.package.outputs.artifact }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release/tag and upload assets; no signing secrets here
+
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: Verify checksum
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected tag '${TAG}' from build job."
+            exit 1
+          fi
+          cd dist
+          sha256sum -c "Skyloom-${TAG}.apk.sha256"
+
+      - name: Write release notes
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          CERT_SHA256: ${{ needs.build.outputs.cert_sha256 }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if ! [[ "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Unexpected certificate digest from build job."
+            exit 1
+          fi
+          notes="${RUNNER_TEMP}/release-notes.md"
+          : > "$notes"
+          if [ -n "$RELEASE_NOTES" ]; then
+            printf '%s\n\n---\n\n' "$RELEASE_NOTES" >> "$notes"
+          fi
+          cat >> "$notes" <<'NOTES'
+          Skyloom Weather @TAG@ for Android.
+
+          **Signed with Skyloom's permanent release key.** Future releases are signed with the same key, so they install as normal updates.
+
+          **Upgrading from v1.0.0:** v1.0.0 was signed with a temporary key, so Android will not install this version over it. Uninstall v1.0.0 once, then install `Skyloom-@TAG@.apk`. Uninstalling removes the app's local data (saved locations and settings).
+
+          **Verify your download:** the SHA-256 checksum is attached as `Skyloom-@TAG@.apk.sha256`. With both files in the same folder, run `sha256sum -c Skyloom-@TAG@.apk.sha256`.
+
+          Signing certificate SHA-256: `@CERT@`
+          NOTES
+          # Fill in placeholders (TAG and CERT_SHA256 were validated above, so they are safe in sed).
+          sed -i -e "s/@TAG@/${TAG}/g" -e "s/@CERT@/${CERT_SHA256}/g" "$notes"
+          echo "NOTES_FILE=${notes}" >> "$GITHUB_ENV"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.prep.outputs.tag }}
-          APK: ${{ steps.prep.outputs.apk_name }}
-          NOTES: ${{ inputs.release_notes || 'Skyloom Android Weather APK built via GitHub Actions.' }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${APK}" --clobber
+          apk="dist/Skyloom-${TAG}.apk"
+          sum="dist/Skyloom-${TAG}.apk.sha256"
+
+          # If the tag already exists it must point at the commit that was built;
+          # otherwise the release would ship an APK that does not match its tag.
+          ref="$(gh api "repos/${GH_REPO}/git/matching-refs/tags/${TAG}" \
+            --jq ".[] | select(.ref == \"refs/tags/${TAG}\") | .object.type + \" \" + .object.sha")"
+          if [ -n "$ref" ]; then
+            read -r obj_type obj_sha <<<"$ref"
+            for _ in 1 2 3 4 5; do
+              [ "$obj_type" = "tag" ] || break
+              ref="$(gh api "repos/${GH_REPO}/git/tags/${obj_sha}" --jq '.object.type + " " + .object.sha')"
+              read -r obj_type obj_sha <<<"$ref"
+            done
+            if [ "$obj_type" != "commit" ] || [ "$obj_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag ${TAG} already exists and points to ${obj_type} ${obj_sha}, but this run built ${GITHUB_SHA}. Delete the tag or run the workflow on the tagged commit."
+              exit 1
+            fi
+          elif [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            # A tag push whose tag is gone (deleted while this run was in progress). Only a manual
+            # run may create a tag; never recreate a deleted tag from a push event.
+            echo "::error::Tag ${TAG} does not exist on GitHub any more, so this ${EVENT_NAME} run will not publish it. Only a manual (workflow_dispatch) run creates a missing tag."
+            exit 1
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} exists; replacing its assets."
+            gh release upload "$TAG" "$apk" "$sum" --clobber
           else
-            gh release create "${TAG}" "${APK}" \
+            # --target only matters when the tag does not exist yet, which is only allowed for
+            # workflow_dispatch (checked above): gh then creates the tag on the commit that was built.
+            gh release create "$TAG" "$apk" "$sum" \
               --title "Skyloom ${TAG}" \
-              --notes "${NOTES}"
+              --notes-file "$NOTES_FILE" \
+              --target "$GITHUB_SHA"
           fi

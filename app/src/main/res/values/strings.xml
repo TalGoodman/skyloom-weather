@@ -13,6 +13,7 @@
     <string name="action_clear_search">Clear search</string>
     <string name="action_use_gps">Use Current Location</string>
     <string name="action_add_city">Search a City</string>
+    <string name="action_open_website">Open website</string>
 
     <!-- Onboarding -->
     <string name="onboarding_title">Your 15-Day Weather Observatory</string>
@@ -37,6 +38,7 @@
     <string name="label_today">Today</string>
     <string name="label_yesterday">Yesterday</string>
     <string name="label_tomorrow">Tomorrow</string>
+    <string name="data_attribution_open_meteo">Weather data by Open-Meteo.com</string>
 
     <!-- Metrics -->
     <string name="metric_wind">Wind</string>
@@ -75,5 +77,30 @@
     <string name="settings_theme_system">System</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
-    <string name="settings_data_source">Powered by Open-Meteo Forecast, Historical, Air Quality &amp; Geocoding APIs</string>
+    <!-- %1$s and %2$s are replaced by the tappable link texts link_text_open_meteo and link_text_cc_by_4. -->
+    <string name="settings_data_source">Weather data by %1$s (%2$s), from the Open-Meteo Forecast, Historical Weather, Air Quality and Geocoding APIs. Full credits are under Open-source licenses.</string>
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="settings_licenses_desc">Libraries, fonts and data sources</string>
+
+    <!-- Open-source licenses -->
+    <string name="licenses_title">Open-source licenses</string>
+    <string name="licenses_close">Close</string>
+    <string name="licenses_intro">Skyloom uses the open-source libraries, fonts and data sources listed below. Tap an entry to read its license text and notices.</string>
+    <string name="licenses_data_heading">Data sources</string>
+    <!-- In the licenses_data_* strings, each %N$s is replaced by a tappable link text (link_text_*). -->
+    <string name="licenses_data_open_meteo">Weather data by %1$s, licensed under %2$s. Forecast, historical weather, air quality and place search all come from the Open-Meteo APIs.</string>
+    <string name="licenses_data_cams">Air quality data: %1$s – European air quality forecasts (ENSEMBLE data) and CAMS global atmospheric composition forecasts, via Open-Meteo.</string>
+    <string name="licenses_data_geonames">Place search (geocoding) is based on %1$s data, licensed under %2$s, via Open-Meteo.</string>
+    <string name="link_text_open_meteo">Open-Meteo.com</string>
+    <string name="link_text_cc_by_4">CC BY 4.0</string>
+    <string name="link_text_cams">Copernicus Atmosphere Monitoring Service (CAMS)</string>
+    <string name="link_text_geonames">GeoNames</string>
+    <string name="licenses_empty">No license files found.</string>
+    <string name="licenses_read_error">Could not read this license file.</string>
+    <string name="license_title_apache_libraries">Open-source libraries (Apache License 2.0)</string>
+    <string name="license_title_play_services">Google Play services</string>
+    <string name="license_title_other_notices">Other notices (Public Suffix List, Protocol Buffers)</string>
+    <string name="license_title_jetbrains_mono">JetBrains Mono (font)</string>
+    <string name="license_title_outfit">Outfit (font)</string>
+    <string name="license_title_plus_jakarta_sans">Plus Jakarta Sans (font)</string>
 </resources>

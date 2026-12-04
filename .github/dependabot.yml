@@ -1,0 +1,46 @@
+# Dependabot version updates. Each ecosystem opens at most one grouped pull request per week
+# (plus a separate one for major updates), so CI, Security and CodeQL check every update.
+# A 7-day cooldown skips releases younger than a week, which gives the ecosystem time to spot
+# and yank compromised or broken versions before they are proposed here.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:17"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:17"
+    cooldown:
+      default-days: 7
+    groups:
+      gradle-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+        patterns:
+          - "*"
+      gradle-major:
+        update-types:
+          - major
+        patterns:
+          - "*"
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 5

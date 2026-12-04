@@ -1,0 +1,252 @@
+name: Security
+
+# Security checks for every pull request, every push to main and once a week:
+#   secret-scan      gitleaks over the FULL git history (all refs) + detect-secrets over tracked files
+#   workflow-lint    actionlint (with shellcheck) and zizmor over the GitHub Actions configuration
+#   gradle-wrapper   checks gradle/wrapper/gradle-wrapper.jar against Gradle's published checksums
+#   dependency-scan  locks the release runtime classpath (what ships in the APK) and checks every
+#                    library in it against the OSV vulnerability database with OSV-Scanner
+#
+# Every job fails on any finding. Tools downloaded from GitHub releases are pinned to a version
+# AND a SHA-256 checksum that is verified before the archive is unpacked or the binary is run.
+# Only GITHUB_TOKEN (read-only) is used; no repository secrets are needed.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "37 4 * * 1" # Mondays 04:37 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  secret-scan:
+    name: Secret scan (gitleaks + detect-secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" # gitleaks_8.30.1_linux_x64.tar.gz # pragma: allowlist secret
+      DETECT_SECRETS_VERSION: "1.5.0"
+
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          dir="${RUNNER_TEMP}/gitleaks"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${dir}/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${dir}/gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf "${dir}/gitleaks.tar.gz" -C "$dir" gitleaks
+          "${dir}/gitleaks" version
+
+      - name: Scan full git history with gitleaks
+        # "git log -p --all": every commit reachable from any branch or tag, not just HEAD.
+        # --redact keeps any finding's secret value out of the log. Exit code 1 on any leak.
+        run: |
+          "${RUNNER_TEMP}/gitleaks/gitleaks" git \
+            --log-opts="--all" \
+            --redact \
+            --no-banner \
+            --verbose \
+            .
+
+      - name: Install detect-secrets
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/detect-secrets-venv"
+          "${RUNNER_TEMP}/detect-secrets-venv/bin/python" -m pip install \
+            --disable-pip-version-check --quiet "detect-secrets==${DETECT_SECRETS_VERSION}"
+
+      - name: Scan tracked files with detect-secrets
+        # detect-secrets scans the files tracked by git. The only excluded value is "android",
+        # the public, well-known password of the Android *debug* keystore that
+        # app/build.gradle.kts (debugConfig) and the README use. It protects nothing: debug keys
+        # are throwaway and generated per machine. Real release passwords only ever come from
+        # environment variables / repository secrets. A line can be allowlisted individually with
+        # a "# pragma: allowlist secret" comment (used for the public tool checksums in this file).
+        run: |
+          report="${RUNNER_TEMP}/detect-secrets.json"
+          "${RUNNER_TEMP}/detect-secrets-venv/bin/detect-secrets" scan \
+            --exclude-secrets '^android$' > "$report"
+          python3 - "$report" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              results = json.load(fh)["results"]
+          findings = [(path, item) for path, items in sorted(results.items()) for item in items]
+          for path, item in findings:
+              # Only file, line and detector type are printed, never the (hashed) value.
+              print(f"::error file={path},line={item['line_number']}::detect-secrets: possible secret ({item['type']})")
+          if findings:
+              sys.exit(f"detect-secrets reported {len(findings)} possible secret(s).")
+          print("detect-secrets: no secrets found in tracked files.")
+          PY
+
+  workflow-lint:
+    name: Workflow lint (actionlint + zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" # actionlint_1.7.12_linux_amd64.tar.gz # pragma: allowlist secret
+      ZIZMOR_VERSION: "1.33.1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        run: |
+          dir="${RUNNER_TEMP}/actionlint"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${dir}/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${dir}/actionlint.tar.gz" | sha256sum --check --strict
+          tar -xzf "${dir}/actionlint.tar.gz" -C "$dir" actionlint
+          "${dir}/actionlint" -version
+
+      - name: Run actionlint
+        # Lints every file in .github/workflows. shellcheck (preinstalled on ubuntu runners) is
+        # picked up automatically and checks every run: script.
+        run: |
+          command -v shellcheck
+          "${RUNNER_TEMP}/actionlint/actionlint" -color
+
+      - name: Install zizmor
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/zizmor-venv"
+          "${RUNNER_TEMP}/zizmor-venv/bin/python" -m pip install \
+            --disable-pip-version-check --quiet "zizmor==${ZIZMOR_VERSION}"
+
+      - name: Run zizmor
+        # Online mode: GH_TOKEN (this run's read-only GITHUB_TOKEN) also enables the audits that
+        # query GitHub, e.g. impostor-commit (a pinned SHA must exist in the action's own repo),
+        # ref-version-mismatch (the "# vX.Y.Z" comment must match the pinned SHA) and
+        # known-vulnerable-actions. Scans .github/workflows and .github/dependabot.yml.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "${RUNNER_TEMP}/zizmor-venv/bin/zizmor" --version
+          "${RUNNER_TEMP}/zizmor-venv/bin/zizmor" --format=plain .
+
+  gradle-wrapper:
+    name: Gradle wrapper validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper checksums
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+  dependency-scan:
+    name: Dependency scan (OSV-Scanner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      OSV_SCANNER_VERSION: "2.7.1"
+      OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8" # osv-scanner_linux_amd64 # pragma: allowlist secret
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+
+      - name: Set up Gradle
+        # Builds use the committed Gradle wrapper (./gradlew); setup-gradle also validates the
+        # wrapper jar's checksum before any build runs.
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Lock the release runtime classpath
+        # The init script turns on dependency locking for :app's releaseRuntimeClasspath only for
+        # this command; the app build itself is unchanged. Result: app/gradle.lockfile.
+        run: |
+          rm -f app/gradle.lockfile
+          ./gradlew --no-daemon \
+            --init-script .github/ci/lock-release-classpath.init.gradle \
+            :app:dependencies --configuration releaseRuntimeClasspath --write-locks
+          if [ ! -s app/gradle.lockfile ]; then
+            echo "::error::app/gradle.lockfile was not generated."
+            exit 1
+          fi
+          count="$(grep -c '=releaseRuntimeClasspath$' app/gradle.lockfile || true)"
+          if [ "${count:-0}" -lt 1 ]; then
+            echo "::error::app/gradle.lockfile lists no releaseRuntimeClasspath dependencies."
+            exit 1
+          fi
+          echo "Locked ${count} release runtime dependencies."
+          {
+            echo "### Release runtime classpath"
+            echo ""
+            echo "${count} libraries locked and scanned with OSV-Scanner ${OSV_SCANNER_VERSION}."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install OSV-Scanner
+        run: |
+          dir="${RUNNER_TEMP}/osv-scanner"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${dir}/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${dir}/osv-scanner" | sha256sum --check --strict
+          chmod +x "${dir}/osv-scanner"
+          "${dir}/osv-scanner" --version
+
+      - name: Scan release dependencies for known vulnerabilities
+        # Exit code 0: no known vulnerabilities; 1: vulnerabilities found; 128: no packages found
+        # (lockfile not picked up). Anything but 0 fails the job.
+        run: |
+          "${RUNNER_TEMP}/osv-scanner/osv-scanner" scan source \
+            --lockfile=app/gradle.lockfile \
+            --format=table

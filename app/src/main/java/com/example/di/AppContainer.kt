@@ -30,11 +30,7 @@ class AppContainer(context: Context) {
 
     private val okHttpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) {
-                HttpLoggingInterceptor.Level.BASIC
-            } else {
-                HttpLoggingInterceptor.Level.NONE
-            }
+            level = httpLoggingLevel(BuildConfig.DEBUG)
         }
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -99,3 +95,17 @@ class AppContainer(context: Context) {
         )
     }
 }
+
+/**
+ * HTTP logging level for the shared OkHttp client.
+ *
+ * Request URLs contain the user's latitude/longitude, so release builds must never log them.
+ * Debug builds log only the request line ([HttpLoggingInterceptor.Level.BASIC]); headers and
+ * bodies are never logged. Covered by unit tests in `com.example.security`.
+ */
+internal fun httpLoggingLevel(isDebug: Boolean): HttpLoggingInterceptor.Level =
+    if (isDebug) {
+        HttpLoggingInterceptor.Level.BASIC
+    } else {
+        HttpLoggingInterceptor.Level.NONE
+    }

@@ -1,0 +1,82 @@
+Skyloom Weather
+Copyright 2026 Tal Goodman
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party material under its own licenses. All of
+the license texts below ship inside the APK (app/src/main/assets/licenses/)
+and can be viewed in the app under Settings > Open-source licenses.
+
+Libraries (Apache License, Version 2.0)
+---------------------------------------
+- AndroidX / Android Jetpack, including Jetpack Compose, Material 3,
+  Activity, Core, Lifecycle, Navigation, Room, SQLite and DataStore
+  Copyright The Android Open Source Project
+- Kotlin standard library, kotlinx.coroutines, kotlinx.serialization and
+  JetBrains Java Annotations
+  Copyright JetBrains s.r.o. and Kotlin Programming Language contributors
+- OkHttp (with logging interceptor), Okio and Retrofit (with its
+  kotlinx.serialization converter)
+  Copyright Square, Inc.
+- Guava ListenableFuture (Copyright The Guava Authors) and JSpecify
+  annotations (Copyright The JSpecify Authors)
+List of libraries and full license text:
+  app/src/main/assets/licenses/Apache-2.0-libraries.txt
+
+Google Play services (Android Software Development Kit License)
+----------------------------------------------------------------
+- Google Play services Location (com.google.android.gms:play-services-location,
+  -base, -basement and -tasks), Copyright Google LLC, provided under the
+  Android Software Development Kit License:
+  https://developer.android.com/studio/terms
+Notices for the third-party components it includes:
+  app/src/main/assets/licenses/Google-Play-services.txt
+
+Other components
+----------------
+- Public Suffix List (Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/):
+  a compiled copy is bundled in OkHttp. Source: https://publicsuffix.org/
+- Protocol Buffers Java runtime (BSD 3-Clause License), Copyright Google Inc.:
+  repackaged in AndroidX DataStore.
+Notices and license texts:
+  app/src/main/assets/licenses/Other-notices.txt
+
+Fonts (SIL Open Font License, Version 1.1)
+------------------------------------------
+- JetBrains Mono (app/src/main/res/font/jetbrains_mono.ttf)
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  License: app/src/main/assets/licenses/JetBrainsMono-OFL.txt
+
+- Outfit (app/src/main/res/font/outfit.ttf)
+  Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
+  License: app/src/main/assets/licenses/Outfit-OFL.txt
+
+- Plus Jakarta Sans (app/src/main/res/font/plus_jakarta_sans.ttf)
+  Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+  License: app/src/main/assets/licenses/PlusJakartaSans-OFL.txt
+
+The fonts are not covered by the Apache License; they remain under the
+SIL Open Font License 1.1.
+
+Data (fetched at runtime, not bundled)
+--------------------------------------
+- Weather data by Open-Meteo.com (https://open-meteo.com/), licensed under
+  the Creative Commons Attribution 4.0 International license (CC BY 4.0):
+  https://creativecommons.org/licenses/by/4.0/
+  (see also https://open-meteo.com/en/licence)
+- Air quality data from the Copernicus Atmosphere Monitoring Service (CAMS):
+  CAMS European air quality forecasts (ENSEMBLE data) and CAMS global
+  atmospheric composition forecasts, via Open-Meteo.
+  https://atmosphere.copernicus.eu/
+- Place search (geocoding) based on GeoNames (https://www.geonames.org/),
+  licensed under CC BY 4.0, via Open-Meteo.
+The app shows a "Weather data by Open-Meteo.com" link on the dashboard and
+the full data credits under Settings > Open-source licenses. No Open-Meteo
+data is bundled in this repository.
+
+AI-generated images
+-------------------
+The bundled images app/src/main/res/drawable/img_icon_skyloom_*.jpg and
+app/src/main/res/drawable/img_weather_onboarding_*.jpg were created with
+Google generative AI. They carry C2PA content-credential metadata and a
+SynthID watermark identifying them as AI-generated.

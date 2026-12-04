@@ -1,0 +1,93 @@
+name: CI
+
+# Builds the debug APK and runs the JVM unit tests (debug and release variants) on every
+# pull request and every push to main. Needs no secrets: debug builds are signed with a
+# throwaway debug keystore generated in the job, and release unit tests do not sign anything.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-test:
+    name: Build debug APK and run unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "9.3.1"
+          cache-provider: basic
+          # Only builds of main write the cache; pull requests may read it but never write it.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Generate debug keystore
+        # Same throwaway key as in the README's local build instructions. The public
+        # Android debug password "android" is not a secret.
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build debug APK and run unit tests
+        # AGP 9 creates unit-test tasks only for the tested build type (debug) unless
+        # android.onlyEnableUnitTestForTheTestedBuildType=false. Setting it here as well keeps the
+        # release-variant tests (src/testRelease) running in CI whatever gradle.properties says.
+        run: |
+          gradle :app:assembleDebug :app:testDebugUnitTest :app:testReleaseUnitTest \
+            -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false \
+            --no-daemon
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

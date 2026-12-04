@@ -1,0 +1,126 @@
+name: CodeQL
+
+# CodeQL static analysis (security-extended queries) of the Kotlin/Java sources.
+#
+# Code scanning on a PRIVATE repository requires GitHub Advanced Security, and the CodeQL
+# terms allow free use on public repositories. The "visibility" job therefore checks the
+# repository's visibility at run time: while the repository is private, the analysis job is
+# skipped (not failed); once the repository is public it runs automatically.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 3" # Wednesdays 05:23 UTC
+  workflow_dispatch:
+
+permissions: {} # every job declares the minimum it needs
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  visibility:
+    name: Check repository visibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # reading repository metadata ("private" flag) needs no more than this
+    outputs:
+      public: ${{ steps.check.outputs.public }}
+
+    steps:
+      - name: Read repository visibility
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          private="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.private')"
+          case "$private" in
+            false)
+              echo "Repository is public: running CodeQL analysis."
+              echo "public=true" >> "$GITHUB_OUTPUT"
+              ;;
+            true)
+              echo "::notice::Repository is private, so CodeQL analysis is skipped (code scanning on private repositories needs GitHub Advanced Security). It runs automatically once the repository is public."
+              echo "public=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Could not determine repository visibility."
+              exit 1
+              ;;
+          esac
+
+  analyze:
+    name: Analyze (java-kotlin)
+    needs: visibility
+    if: needs.visibility.outputs.public == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read # checkout
+      security-events: write # upload the CodeQL results to code scanning
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: "9.3.1"
+          cache-provider: basic
+          # CodeQL extracts code by watching the Kotlin/Java compilers run. A restored Gradle
+          # cache could make the compile tasks FROM-CACHE and leave nothing to analyze.
+          cache-disabled: true
+
+      - name: Generate debug keystore
+        # Same throwaway key as in the README's local build instructions (public password "android").
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          queries: security-extended
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon --no-build-cache --no-configuration-cache
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:java-kotlin"

@@ -76,4 +76,17 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_data_source">Powered by Open-Meteo Forecast, Historical, Air Quality &amp; Geocoding APIs</string>
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="settings_licenses_desc">Font licenses and weather data attribution</string>
+
+    <!-- Open-source licenses -->
+    <string name="licenses_title">Open-source licenses</string>
+    <string name="licenses_close">Close</string>
+    <string name="licenses_intro">Skyloom bundles the third-party components listed below. Tap an entry to read its full license text.</string>
+    <string name="licenses_data_attribution">Weather, air quality and geocoding data by Open-Meteo (open-meteo.com), licensed under CC BY 4.0.</string>
+    <string name="licenses_empty">No license files found.</string>
+    <string name="licenses_read_error">Could not read this license file.</string>
+    <string name="license_title_jetbrains_mono">JetBrains Mono (font)</string>
+    <string name="license_title_outfit">Outfit (font)</string>
+    <string name="license_title_plus_jakarta_sans">Plus Jakarta Sans (font)</string>
 </resources>

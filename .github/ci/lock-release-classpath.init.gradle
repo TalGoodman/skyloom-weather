@@ -1,0 +1,20 @@
+// CI-only Gradle init script used by .github/workflows/security.yml (dependency-scan job).
+//
+// It turns on dependency locking for the app's releaseRuntimeClasspath, i.e. exactly the
+// libraries packaged into the release APK, so that
+//
+//   gradle -I .github/ci/lock-release-classpath.init.gradle \
+//     :app:dependencies --configuration releaseRuntimeClasspath --write-locks
+//
+// writes app/gradle.lockfile with every resolved group:artifact:version. OSV-Scanner then
+// checks that lockfile against the OSV vulnerability database.
+//
+// The app build itself is not changed: without this init script no lockfile is read or
+// written. app/gradle.lockfile is generated per run and is not committed.
+gradle.beforeProject { project ->
+  if (project.path == ':app') {
+    project.configurations.matching { it.name == 'releaseRuntimeClasspath' }.configureEach {
+      it.resolutionStrategy.activateDependencyLocking()
+    }
+  }
+}

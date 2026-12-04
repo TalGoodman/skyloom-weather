@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Skyloom</string>
+
+    <!-- Navigation & Common -->
+    <string name="nav_back">Back</string>
+    <string name="nav_locations">Manage locations</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_refresh">Refresh weather</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_search">Search cities</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_use_gps">Use Current Location</string>
+    <string name="action_add_city">Search a City</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Your 15-Day Weather Observatory</string>
+    <string name="onboarding_subtitle">Explore live conditions, 7-day history, 7-day forecast, and interactive climate comparisons — offline ready.</string>
+    <string name="onboarding_gps_hint">Allow approximate location access for automatic local weather, or search any city worldwide.</string>
+    <string name="onboarding_permission_denied">Location permission denied. Search and add any city to get started.</string>
+
+    <!-- Dashboard -->
+    <string name="updated_at_format">Updated %1$s</string>
+    <string name="offline_banner_format">Offline — showing data from %1$s</string>
+    <string name="feels_like_format">Feels like %1$s</string>
+    <string name="high_low_format">H:%1$s  L:%2$s</string>
+    <string name="tab_past_7_days">Past 7 Days</string>
+    <string name="tab_next_7_days">Next 7 Days</string>
+    <string name="tab_compare_15_days">15-Day Compare</string>
+    <string name="section_hourly">Hourly Outlook</string>
+    <string name="section_metrics">Atmospheric Details</string>
+    <string name="section_comparison">Historical Comparison</string>
+    <string name="section_temp_ribbon">15-Day Temperature Ribbon</string>
+    <string name="section_precip_bars">15-Day Precipitation</string>
+    <string name="section_hourly_chart">24-Hour Temperature &amp; Precipitation</string>
+    <string name="label_today">Today</string>
+    <string name="label_yesterday">Yesterday</string>
+    <string name="label_tomorrow">Tomorrow</string>
+
+    <!-- Metrics -->
+    <string name="metric_wind">Wind</string>
+    <string name="metric_humidity">Humidity</string>
+    <string name="metric_uv">UV Index</string>
+    <string name="metric_pressure">Pressure</string>
+    <string name="metric_cloud_cover">Cloud Cover</string>
+    <string name="metric_air_quality">Air Quality</string>
+    <string name="metric_daylight">Daylight</string>
+    <string name="metric_dew_point_format">Dew pt %1$s</string>
+    <string name="metric_gusts_format">Gusts %1$s</string>
+    <string name="metric_pm25_format">PM2.5 %1$s µg/m³</string>
+    <string name="metric_aqi_unavailable">Unavailable</string>
+
+    <!-- Locations -->
+    <string name="locations_title">Saved Locations</string>
+    <string name="locations_search_placeholder">Search city, region, or country…</string>
+    <string name="locations_gps_card_title">Current Location (GPS)</string>
+    <string name="locations_gps_card_subtitle">Automatically track weather where you are</string>
+    <string name="locations_empty_title">No saved cities yet</string>
+    <string name="locations_empty_subtitle">Search above or enable GPS to add your first location.</string>
+    <string name="locations_deleted_format">Removed %1$s</string>
+    <string name="locations_set_primary">Set as primary</string>
+    <string name="locations_primary_badge">Primary</string>
+    <string name="locations_move_up">Move up</string>
+    <string name="locations_move_down">Move down</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Preferences</string>
+    <string name="settings_unit_system">Unit System</string>
+    <string name="settings_unit_metric">Metric (°C, km/h, mm, hPa)</string>
+    <string name="settings_unit_imperial">Imperial (°F, mph, in, inHg)</string>
+    <string name="settings_auto_refresh">Auto-refresh on app open</string>
+    <string name="settings_auto_refresh_desc">Fetch latest Open-Meteo forecast each time Skyloom returns to the foreground</string>
+    <string name="settings_theme_mode">Appearance</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_data_source">Powered by Open-Meteo Forecast, Historical, Air Quality &amp; Geocoding APIs</string>
+</resources>

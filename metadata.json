@@ -1,0 +1,6 @@
+{
+  "name": "Skyloom",
+  "description": "Offline-capable Android weather app with 15-day history and forecast comparison, interactive Canvas charts, air quality, and multi-location tracking powered by Open-Meteo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

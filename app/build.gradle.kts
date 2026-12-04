@@ -81,6 +81,25 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// The security and license unit tests read files from disk (the repository LICENSE, the app's
+// sources, resources, assets and manifest) instead of the compiled classpath. Declare them as
+// test inputs so Gradle's up-to-date checks and build cache rerun the tests when they change.
+tasks.withType<Test>().configureEach {
+  inputs
+    .files(rootProject.layout.projectDirectory.file("LICENSE"))
+    .withPropertyName("repoLicense")
+    .withPathSensitivity(PathSensitivity.RELATIVE)
+  inputs
+    .files(
+      layout.projectDirectory.dir("src/main/java"),
+      layout.projectDirectory.dir("src/main/res"),
+      layout.projectDirectory.dir("src/main/assets"),
+      layout.projectDirectory.file("src/main/AndroidManifest.xml"),
+    )
+    .withPropertyName("securityScannedSources")
+    .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {

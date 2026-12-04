@@ -3,7 +3,7 @@
 // It turns on dependency locking for the app's releaseRuntimeClasspath, i.e. exactly the
 // libraries packaged into the release APK, so that
 //
-//   gradle -I .github/ci/lock-release-classpath.init.gradle \
+//   ./gradlew -I .github/ci/lock-release-classpath.init.gradle \
 //     :app:dependencies --configuration releaseRuntimeClasspath --write-locks
 //
 // writes app/gradle.lockfile with every resolved group:artifact:version. OSV-Scanner then

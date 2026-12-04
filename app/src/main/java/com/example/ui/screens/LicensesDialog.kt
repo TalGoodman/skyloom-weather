@@ -32,20 +32,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.ui.components.CAMS_URL
+import com.example.ui.components.CC_BY_4_URL
+import com.example.ui.components.GEONAMES_URL
+import com.example.ui.components.OPEN_METEO_URL
+import com.example.ui.components.TextLink
+import com.example.ui.components.buildLinkedText
+import com.example.ui.components.inlineLinkStyles
+import com.example.ui.components.openUriSafely
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,17 +73,30 @@ internal data class LicenseEntry(
         get() = text?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
 }
 
-/** Friendly titles for the license files we know about; unknown files fall back to their name. */
-@StringRes
-private fun knownLicenseTitle(fileName: String): Int? = when (fileName) {
-    "JetBrainsMono-OFL.txt" -> R.string.license_title_jetbrains_mono
-    "Outfit-OFL.txt" -> R.string.license_title_outfit
-    "PlusJakartaSans-OFL.txt" -> R.string.license_title_plus_jakarta_sans
-    else -> null
-}
+/**
+ * Friendly titles for the license files we know about, in the order they are listed.
+ * Files not in this map are still shown, after these, with a title derived from the file name.
+ */
+internal val KNOWN_LICENSE_TITLES: Map<String, Int> = linkedMapOf(
+    "Apache-2.0-libraries.txt" to R.string.license_title_apache_libraries,
+    "Google-Play-services.txt" to R.string.license_title_play_services,
+    "Other-notices.txt" to R.string.license_title_other_notices,
+    "JetBrainsMono-OFL.txt" to R.string.license_title_jetbrains_mono,
+    "Outfit-OFL.txt" to R.string.license_title_outfit,
+    "PlusJakartaSans-OFL.txt" to R.string.license_title_plus_jakarta_sans,
+)
 
-private fun fallbackLicenseTitle(fileName: String): String =
+@StringRes
+internal fun knownLicenseTitle(fileName: String): Int? = KNOWN_LICENSE_TITLES[fileName]
+
+internal fun fallbackLicenseTitle(fileName: String): String =
     fileName.substringBeforeLast('.').replace('-', ' ').replace('_', ' ')
+
+/** Known files first (in [KNOWN_LICENSE_TITLES] order), then any others alphabetically. */
+internal fun sortLicenseFileNames(names: Iterable<String>): List<String> {
+    val order = KNOWN_LICENSE_TITLES.keys.withIndex().associate { (index, name) -> name to index }
+    return names.sortedWith(compareBy<String> { order[it] ?: Int.MAX_VALUE }.thenBy { it })
+}
 
 @Composable
 private fun licenseTitle(fileName: String): String =
@@ -87,7 +109,7 @@ internal fun loadLicenseEntries(assets: AssetManager): List<LicenseEntry> {
     } catch (e: IOException) {
         emptyArray()
     }
-    return names.sorted().map { name ->
+    return sortLicenseFileNames(names.asList()).map { name ->
         val text = try {
             assets.open("$LICENSES_ASSET_DIR/$name").bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: IOException) {
@@ -190,22 +212,17 @@ private fun LicenseList(entries: List<LicenseEntry>, onSelect: (LicenseEntry) ->
             .fillMaxSize()
             .testTag("licenses_list")
     ) {
-        item {
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.licenses_intro),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = stringResource(R.string.licenses_data_attribution),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        item(key = "licenses_intro") {
+            Text(
+                text = stringResource(R.string.licenses_intro),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        item(key = "licenses_data_attribution") {
+            DataAttributionSection()
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         if (entries.isEmpty()) {
@@ -253,6 +270,45 @@ private fun LicenseList(entries: List<LicenseEntry>, onSelect: (LicenseEntry) ->
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+/** Credits for the weather, air quality and place-search data, with tappable links. */
+@Composable
+private fun DataAttributionSection() {
+    val uriHandler = LocalUriHandler.current
+    val linkStyles = inlineLinkStyles()
+    val openMeteo = TextLink(stringResource(R.string.link_text_open_meteo), OPEN_METEO_URL)
+    val ccBy = TextLink(stringResource(R.string.link_text_cc_by_4), CC_BY_4_URL)
+    val cams = TextLink(stringResource(R.string.link_text_cams), CAMS_URL)
+    val geoNames = TextLink(stringResource(R.string.link_text_geonames), GEONAMES_URL)
+    val paragraphs = listOf(
+        stringResource(R.string.licenses_data_open_meteo) to listOf(openMeteo, ccBy),
+        stringResource(R.string.licenses_data_cams) to listOf(cams),
+        stringResource(R.string.licenses_data_geonames) to listOf(geoNames, ccBy),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .testTag("licenses_data_attribution"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.licenses_data_heading),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        paragraphs.forEach { (template, links) ->
+            val text = remember(template, links, linkStyles, uriHandler) {
+                buildLinkedText(template, links, linkStyles, onOpen = uriHandler::openUriSafely)
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

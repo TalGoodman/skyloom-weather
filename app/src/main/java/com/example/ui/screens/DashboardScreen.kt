@@ -87,6 +87,7 @@ import com.example.ui.components.CurrentConditionsHeroCard
 import com.example.ui.components.DashboardSkeletonShimmer
 import com.example.ui.components.HourlyForecastStrip
 import com.example.ui.components.OfflineStatusBanner
+import com.example.ui.components.OpenMeteoAttribution
 import com.example.ui.components.UnifiedTimeHorizonSection
 import com.example.ui.viewmodel.DashboardUiState
 import com.example.ui.viewmodel.DashboardViewModel
@@ -444,6 +445,16 @@ private fun MultiLocationWeatherPager(
                                 bundle = bundle,
                                 unitSystem = uiState.preferences.unitSystem
                             )
+                        }
+
+                        // Open-Meteo's CC BY 4.0 terms ask for a link next to the displayed data.
+                        item(key = "attribution_${location.id}") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                OpenMeteoAttribution()
+                            }
                         }
                     }
                 }
